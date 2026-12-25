@@ -10,6 +10,7 @@ let S = null, me = null, code = null, lastLogLen = 0, lastChatLen = 0, tab = 'lo
 const shown = {};      // playerId -> { pos, jailed } : where the piece is drawn right now
 let lastCash = {};     // playerId -> cash at last render (for floating +/- labels)
 const queue = []; let animating = false;
+let diceShown = null;   // the faces on screen; only the roll animation or a fresh render changes them
 
 // ---------- connection ----------
 const params = new URLSearchParams(location.search);
@@ -92,6 +93,7 @@ async function rollDice(final) {
     d.children[1].innerHTML = dieHTML(1 + Math.floor(Math.random() * 6));
     await sleep(70);
   }
+  diceShown = final.slice();
   d.children[0].innerHTML = dieHTML(final[0]); d.children[1].innerHTML = dieHTML(final[1]);
   d.classList.remove('rolling'); d.classList.add('settle');
   setTimeout(() => d.classList.remove('settle'), 350);
@@ -259,6 +261,7 @@ function render() {
   syncPieces();
   S.players.forEach((p) => { if (!p.bankrupt) shown[p.id] = { pos: p.pos, jailed: p.inJail }; });
   layoutPieces();
+  diceShown = S.dice.slice();
   renderCenter(); renderPlayers(); renderMyProps(); renderTrades(); renderFeeds();
   // floating money changes
   S.players.forEach((p) => {
@@ -345,7 +348,8 @@ function renderCenter() {
   if (lastTurn !== null && lastTurn !== S.turn) { ti.classList.remove('pulse'); void ti.offsetWidth; ti.classList.add('pulse'); }
   lastTurn = S.turn;
   const dice = $('#dice');
-  if (!dice.classList.contains('rolling')) { dice.children[0].innerHTML = dieHTML(S.dice[0]); dice.children[1].innerHTML = dieHTML(S.dice[1]); }
+  const faces = diceShown || S.dice;
+  if (!dice.classList.contains('rolling')) { dice.children[0].innerHTML = dieHTML(faces[0]); dice.children[1].innerHTML = dieHTML(faces[1]); }
 
   const cb = $('#cardBox');
   if (S.lastCard && Date.now() - S.lastCard.t < 15000) {
