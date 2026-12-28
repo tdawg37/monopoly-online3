@@ -365,23 +365,30 @@ function renderCenter() {
 
   if (S.phase === 'auction' && S.auction) {
     const au = S.auction, s = SPACES[au.prop];
-    const passed = au.passed.includes(me), high = au.bidder === me;
-    const left = Math.max(0, Math.ceil((au.deadline - Date.now()) / 1000));
-    h += `<div class="auction"><div>Auction: <b>${esc(s.name)}</b> <span class="muted">(list $${s.price})</span></div>
+    const myTurn = au.turn === me, passed = au.passed.includes(me);
+    const left = () => Math.max(0, Math.ceil((localTime(au.deadline) - Date.now()) / 1000));
+    const chip = (id) => {
+      const q = P(id); if (!q) return '';
+      const out = au.passed.includes(id) || q.bankrupt, isTurn = id === au.turn, top = id === au.bidder;
+      return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:12px;font-size:12px;font-weight:700;${isTurn ? 'background:#fff3bf;box-shadow:0 0 0 2px #f08c00;' : out ? 'opacity:.45;text-decoration:line-through;' : 'background:#f1f3f5;'}">${isTurn ? '▶ ' : ''}${esc(q.name)}${top ? ' 👑' : ''}</span>`;
+    };
+    h += `<div class="auction"><div>🔨 Auction: <b>${esc(s.name)}</b> <span class="muted">(list ${money(s.price)})</span></div>
       <div class="big">${au.bidder ? money(au.bid) + ' — ' + esc(P(au.bidder).name) : 'No bids yet'}</div>
-      <div class="muted">Closes in <span id="auTimer">${left}</span>s if no new bids</div>`;
-    if (passed) h += '<div class="note muted">You passed.</div>';
-    else {
+      <div style="display:flex;flex-wrap:wrap;gap:5px;justify-content:center;margin:4px 0">${au.order.map(chip).join('')}</div>`;
+    if (myTurn) {
+      h += `<div class="note"><b>Your turn</b> — bid or pass · <span id="auTimer">${left()}</span>s</div>`;
       h += '<div class="row">' + [10, 50, 100].map((d) => `<button class="btn small" data-bid="${au.bid + d}" ${au.bid + d > p.cash ? 'disabled' : ''}>+${d} (${money(au.bid + d)})</button>`).join('') + '</div>';
-      h += `<div class="row"><input id="bidAmt" type="number" min="${au.bid + 1}" placeholder="$"><button class="btn small" id="bidGo">Bid</button><button class="btn small danger" id="passBtn" ${high ? 'disabled' : ''}>Pass</button></div>`;
+      h += `<div class="row"><input id="bidAmt" type="number" min="${au.bid + 1}" placeholder="$"><button class="btn small" id="bidGo">Bid</button><button class="btn small danger" id="passBtn">Pass</button></div>`;
+    } else {
+      h += `<div class="note muted">${passed ? "You're out of this auction. " : ''}Waiting for ${esc(P(au.turn).name)} to bid or pass… <span id="auTimer">${left()}</span>s</div>`;
     }
     h += '</div>';
     A.innerHTML = h;
     A.querySelectorAll('[data-bid]').forEach((b) => (b.onclick = () => act('bid', { amount: +b.dataset.bid })));
-    if ($('#bidGo')) $('#bidGo').onclick = () => act('bid', { amount: +$('#bidAmt').value });
+    if ($('#bidGo')) { $('#bidGo').onclick = () => act('bid', { amount: +$('#bidAmt').value }); $('#bidAmt').onkeydown = (e) => { if (e.key === 'Enter') $('#bidGo').click(); }; }
     if ($('#passBtn')) $('#passBtn').onclick = () => act('pass');
     clearInterval(renderCenter.timer);
-    renderCenter.timer = setInterval(() => { const t = $('#auTimer'); if (!t || !S.auction) return clearInterval(renderCenter.timer); t.textContent = Math.max(0, Math.ceil((S.auction.deadline - Date.now()) / 1000)); }, 250);
+    renderCenter.timer = setInterval(() => { const t = $('#auTimer'); if (!t || !S.auction) return clearInterval(renderCenter.timer); t.textContent = left(); }, 250);
     return;
   }
 
@@ -458,7 +465,12 @@ function ownedBy(id) {
 function renderMyProps() {
   const list = ownedBy(me), p = myP();
   $('#tradeBtn').disabled = p.bankrupt || S.phase === 'over';
-  if (!list.length) { $('#myProps').innerHTML = '<div class="muted">None yet. Click any space to see its deed.</div>'; return; }
+  const quit = p.bankrupt || S.phase === 'over' ? '' : `<div style="text-align:right;margin-top:8px"><button class="btn small danger" id="quitBtn" title="Leave the game by declaring bankruptcy">🏳️ Declare bankruptcy</button></div>`;
+  const bindQuit = () => { const q = $('#quitBtn'); if (q) q.onclick = () => {
+    const owe = p.cash < 0;
+    if (confirm(`Declare bankruptcy and leave the game?\n\n${owe ? 'You are in debt, so your cash and properties go to the player you owe.' : 'Your properties go back to the bank.'} This can't be undone.`)) act('bankrupt');
+  }; };
+  if (!list.length) { $('#myProps').innerHTML = '<div class="muted">None yet. Click any space to see its deed.</div>' + quit; bindQuit(); return; }
   $('#myProps').innerHTML = list.map((i) => {
     const s = SPACES[i], pr = S.props[i];
     const sw = s.group ? GROUPS[s.group] : s.type === 'rail' ? '#333' : '#ccc';
@@ -473,6 +485,7 @@ function renderMyProps() {
     </div>`;
   }).join('');
   const bind = (attr, type) => document.querySelectorAll(`#myProps [data-${attr}]`).forEach((b) => (b.onclick = () => act(type, { idx: +b.dataset[attr] })));
+  $('#myProps').insertAdjacentHTML('beforeend', quit); bindQuit();
   bind('build', 'build'); bind('sell', 'sell'); bind('mort', 'mortgage'); bind('unm', 'unmortgage');
   document.querySelectorAll('#myProps [data-deed]').forEach((b) => (b.onclick = () => showDeed(+b.dataset.deed)));
 }
