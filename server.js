@@ -11,7 +11,7 @@ const io = new Server(server);
 app.use(express.static(path.join(__dirname, 'public')));
 
 const COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f', '#9b59b6', '#e67e22'];
-const AUCTION_MS = 12000;
+const AUCTION_MS = 15000;   // time each player gets for their turn to bid or pass
 const rooms = new Map();
 // Rent challenges (double or nothing). CHALLENGE_SPEED < 1 speeds up delays for testing.
 const CH_SCALE = Number(process.env.CHALLENGE_SPEED || 1);
@@ -169,9 +169,13 @@ function afterMove(room) {
 }
 
 // ---------- auction ----------
+// Turn-based: players bid one at a time around the table, starting with the player who declined.
 function startAuction(room, idx) {
   room.phase = 'auction';
-  room.auction = { prop: idx, bid: 0, bidder: null, passed: [], deadline: Date.now() + AUCTION_MS };
+  const n = room.players.length;
+  const order = [];
+  for (let k = 0; k < n; k++) { const q = room.players[(room.turn + k) % n]; if (!q.bankrupt) order.push(q.id); }
+  room.auction = { prop: idx, bid: 0, bidder: null, passed: [], order, turn: order[0], deadline: 0 };
   log(room, `Auction started for ${B.SPACES[idx].name}.`);
   armAuctionTimer(room);
 }
@@ -179,13 +183,35 @@ function startAuction(room, idx) {
 function armAuctionTimer(room) {
   clearTimeout(room.auctionTimer);
   room.auction.deadline = Date.now() + AUCTION_MS;
-  room.auctionTimer = setTimeout(() => { if (room.auction) { endAuction(room); broadcast(room); } }, AUCTION_MS);
+  room.auctionTimer = setTimeout(() => {
+    const a = room.auction;
+    if (!a) return;
+    if (!a.passed.includes(a.turn)) a.passed.push(a.turn);
+    log(room, `${name(room, a.turn)} ran out of time and passes.`);
+    auctionAdvance(room);
+    broadcast(room);
+  }, AUCTION_MS);
 }
 
+const auctionLive = (room, a) => a.order.filter((id) => { const q = player(room, id); return q && !q.bankrupt && !a.passed.includes(id); });
+
+// ends the auction if it is decided; returns true when it ended
 function checkAuction(room) {
+  const a = room.auction, live = auctionLive(room, a);
+  if (live.length === 0 || (live.length === 1 && a.bidder === live[0])) { endAuction(room); return true; }
+  return false;
+}
+
+// hand the turn to the next player still in (never the current high bidder)
+function auctionAdvance(room) {
   const a = room.auction;
-  const remaining = active(room).filter((p) => !a.passed.includes(p.id));
-  if (remaining.length === 0 || (remaining.length === 1 && a.bidder === remaining[0].id)) endAuction(room);
+  if (checkAuction(room)) return;
+  const live = auctionLive(room, a), i = a.order.indexOf(a.turn);
+  for (let k = 1; k <= a.order.length; k++) {
+    const id = a.order[(i + k) % a.order.length];
+    if (live.includes(id) && id !== a.bidder) { a.turn = id; armAuctionTimer(room); return; }
+  }
+  endAuction(room);
 }
 
 function endAuction(room) {
@@ -395,8 +421,10 @@ function bankrupt(room, p) {
     if (current(room).id !== p.id) { room.phase = 'paid'; afterMove(room); }
   }
   if (room.auction) {
-    if (room.auction.bidder === p.id) { room.auction.bidder = null; room.auction.bid = 0; }
-    checkAuction(room);
+    const a = room.auction;
+    if (a.bidder === p.id) { a.bidder = null; a.bid = 0; }
+    if (!a.passed.includes(p.id)) a.passed.push(p.id);
+    if (a.turn === p.id) auctionAdvance(room); else checkAuction(room);
   }
   const left = active(room);
   if (left.length === 1) {
@@ -512,21 +540,21 @@ function handle(room, pid, a) {
     case 'bid': {
       const au = room.auction;
       assert(room.phase === 'auction' && au, 'No auction.');
-      assert(!au.passed.includes(pid), 'You already passed.');
+      assert(au.turn === pid, `It's ${name(room, au.turn)}'s turn to bid.`);
       const amt = Math.floor(Number(a.amount));
       assert(amt > au.bid, `Bid must be more than $${au.bid}.`);
       assert(amt <= p.cash, 'You cannot afford that bid.');
       au.bid = amt; au.bidder = pid;
       log(room, `${p.name} bids $${amt}.`);
-      armAuctionTimer(room); checkAuction(room);
+      auctionAdvance(room);
       break;
     }
     case 'pass': {
       const au = room.auction;
       assert(room.phase === 'auction' && au, 'No auction.');
-      assert(au.bidder !== pid, 'You are the high bidder.');
-      if (!au.passed.includes(pid)) { au.passed.push(pid); log(room, `${p.name} passes.`); }
-      checkAuction(room);
+      assert(au.turn === pid, `It's ${name(room, au.turn)}'s turn to bid.`);
+      au.passed.push(pid); log(room, `${p.name} passes.`);
+      auctionAdvance(room);
       break;
     }
     case 'payRent': {
@@ -592,6 +620,7 @@ function handle(room, pid, a) {
       break;
     }
     case 'bankrupt':
+      if (p.cash >= 0) { p.creditor = null; log(room, `${p.name} declares bankruptcy and leaves the game.`); }
       bankrupt(room, p);
       break;
     case 'proposeTrade': {
