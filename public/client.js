@@ -437,7 +437,7 @@ function renderPlayers() {
   $('#players').innerHTML = S.players.map((p, i) => {
     const owned = Object.values(S.props).filter((pr) => pr.owner === p.id).length;
     const changed = lastCash[p.id] !== undefined && lastCash[p.id] !== p.cash;
-    return `<div class="pl${i === S.turn ? ' turn' : ''}${p.bankrupt ? ' out' : ''}">
+    return `<div class="pl${i === S.turn ? ' turn' : ''}${p.bankrupt ? ' out' : ''}" data-pl="${p.id}" style="cursor:pointer" title="Click to see ${esc(p.name)}'s properties">
       ${avatar(p)}
       <span class="nm">${esc(p.name)}${p.id === me ? '<span class="badge">you</span>' : ''}${p.inJail ? '<span class="badge">jail</span>' : ''}${p.jailCards.length ? `<span class="badge" title="Get Out of Jail Free">🔑${p.jailCards.length}</span>` : ''}${!p.connected && !p.bankrupt ? '<span class="badge off">offline</span>' : ''}</span>
       <span class="muted" title="${owned} properties · net worth incl. property & buildings">worth ${money(netWorth(p))}</span>
@@ -445,6 +445,7 @@ function renderPlayers() {
       ${host && p.id !== me && !p.bankrupt && !p.connected && S.phase !== 'over' ? `<button class="btn small danger" data-kick="${p.id}" title="Remove offline player">Remove</button>` : ''}
     </div>`;
   }).join('');
+  document.querySelectorAll('[data-pl]').forEach((row) => (row.onclick = (e) => { if (!e.target.closest('[data-kick]')) showPlayerProps(row.dataset.pl); }));
   document.querySelectorAll('[data-kick]').forEach((b) => (b.onclick = () => {
     if (confirm(`Remove ${P(b.dataset.kick).name}? Their properties go back to the bank.`)) act('kick', { id: b.dataset.kick });
   }));
@@ -790,3 +791,32 @@ document.addEventListener('keydown', (e) => {
   const map = { ArrowLeft: 'L', ArrowUp: 'U', ArrowRight: 'R', ArrowDown: 'D' };
   if (c.type === 'memory' && map[e.key]) { e.preventDefault(); memKey(c, map[e.key]); }
 });
+
+
+// ---------- player property viewer (click a name in the Players panel) ----------
+function showPlayerProps(id) {
+  const p = P(id); if (!p) return;
+  const list = ownedBy(id);
+  const tag = (text, bg, fg) => `<span style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:10px;background:${bg};color:${fg};white-space:nowrap">${text}</span>`;
+  const mortN = list.filter((i) => S.props[i].mortgaged).length;
+  const rows = list.map((i) => {
+    const s = SPACES[i], pr = S.props[i];
+    const sw = s.group ? GROUPS[s.group] : s.type === 'rail' ? '#333' : '#ccc';
+    const fullSet = s.group && SPACES.every((x, j) => x.group !== s.group || (S.props[j] && S.props[j].owner === id));
+    let kind = s.type === 'rail' ? 'Railroad' : s.type === 'utility' ? 'Utility' : '';
+    if (kind && s.name.includes(kind)) kind = '';
+    const status = pr.mortgaged ? tag('Mortgaged', '#ffe3e3', '#c92a2a') : tag('Unmortgaged', '#d3f9d8', '#1e8e3e');
+    const bld = pr.houses === 5 ? tag('🏨 Hotel', '#fff3bf', '#8a6d10') : pr.houses ? tag(`🏠 ${pr.houses} house${pr.houses > 1 ? 's' : ''}`, '#fff3bf', '#8a6d10') : '';
+    return `<div class="mp${pr.mortgaged ? ' mort' : ''}" style="gap:8px;padding:6px 0">
+      <span class="sw" style="background:${sw}"></span>
+      <span class="nm" data-pdeed="${i}" style="cursor:pointer">${esc(s.name)}${kind ? ` <span class="muted" style="font-size:11px">${kind}</span>` : ''}</span>
+      ${fullSet ? tag('Full set', '#e7f5ff', '#1971c2') : ''}${bld}${status}</div>`;
+  }).join('');
+  openModal(`<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">${avatar(p, 'av big')}<div>
+      <h2 style="margin:0">${esc(p.name)}${p.bankrupt ? ' <span class="badge off">bankrupt</span>' : ''}</h2>
+      <div class="muted">${money(p.cash)} cash · worth ${money(netWorth(p))}${p.jailCards.length ? ` · 🔑 ${p.jailCards.length} Get Out of Jail card${p.jailCards.length > 1 ? 's' : ''}` : ''}${p.inJail ? ' · in Jail' : ''}</div></div></div>
+    <div style="font-weight:700;margin:10px 0 4px">${list.length} propert${list.length === 1 ? 'y' : 'ies'}${list.length ? ` · ${list.length - mortN} unmortgaged · ${mortN} mortgaged` : ''}</div>
+    ${rows || '<div class="muted">No properties yet.</div>'}
+    <div class="muted small" style="margin-top:10px">Click a property name to see its title deed.</div>`);
+  document.querySelectorAll('[data-pdeed]').forEach((el) => (el.onclick = () => showDeed(+el.dataset.pdeed)));
+}
